@@ -1,0 +1,29 @@
+title = "AI Rule Learning gitleaks config"
+
+[extend]
+useDefault = true
+
+# Clearly fake fixtures in detector/PII tests: these files exist to prove
+# secret/PII detection fires, so they contain synthetic JWT/generic-secret
+# strings (e.g. test_hardcoded_secret_detected, pii_hint). Allowlisted by
+# exact path only. NOTE: src/utils/telegram_notifier.py is deliberately NOT
+# allowlisted - its telegram-bot-api-token finding needs a rotation decision.
+[[allowlists]]
+description = "Synthetic secret fixtures in detector tests"
+paths = [
+  '''mcp/tests/test_audit_remediation\.py''',
+  '''mcp/tests/test_gap_detector\.py''',
+  '''tests/test_behaviors\.py''',
+  '''tests/test_blue_green\.py''',
+]
+
+# Fake-marker values anywhere under the test trees.
+[[allowlists]]
+description = "Fake-marker test values"
+paths = [
+  '''(^|/)tests/.*''',
+]
+regexes = [
+  '''(?i)(fake|dummy|example|placeholder|sample|mock)[-_a-z0-9]*''',
+  '''(?i)test[-_]?(token|key|secret)''',
+]

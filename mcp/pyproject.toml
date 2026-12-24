@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=84.1.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -28,7 +28,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
+# python-json-logger: mcp/tests import root src.core.catalog, which imports
+# src.utils.logger (pythonjsonlogger); test-only, not a runtime dependency.
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "python-json-logger>=2.0.0"]
 # Cloudflare R2 (S3-compatible) remote sync backend for store.py. Optional:
 # the store is local-first and only syncs to R2 when boto3 is installed and
 # the R2_* credentials are configured.
