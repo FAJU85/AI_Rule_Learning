@@ -247,6 +247,7 @@ jobs:
         # real dependency tree, not an empty environment.
         run: |
           python -m pip install --upgrade pip
+          pip install --upgrade "setuptools>=84.1.0"
           pip install ./mcp pip-audit cyclonedx-bom
 
       - name: Audit Python dependencies (CVEs)
