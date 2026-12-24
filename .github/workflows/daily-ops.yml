@@ -1,0 +1,398 @@
+name: AI Rule Learning Daily Ops & Audit
+
+# Daily audit of the shipped package (mcp/) and repo hygiene.
+# Pull-request/push checks already live in ci.yml (lint, types, root + MCP
+# tests) and security.yml (weekly Gitleaks, npm audit), so this workflow
+# intentionally does NOT run on pull_request — that would duplicate CI.
+on:
+  schedule:
+    # Runs daily at 06:00 UTC (09:00 Asia/Riyadh)
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      run_optional_hf_checks:
+        description: 'Run optional Hugging Face / remote sync checks if configured'
+        required: false
+        default: false
+        type: boolean
+
+# Least privilege by default; only the report job may write issues.
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-ops-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  python-matrix-and-mcp:
+    name: Python Matrix, MCP SDK & CLI Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # pyproject.toml (root and mcp/) requires Python >=3.11; 3.10 cannot
+        # install the package, so the matrix is 3.11-3.13.
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: 'pip'
+          cache-dependency-path: mcp/pyproject.toml
+
+      - name: Install package & test tooling
+        # The shipped package is mcp/ (ai-rule-learning-mcp). The root
+        # pyproject has no [dev] extra and no CLI entrypoint.
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e "mcp[dev]"
+          pip install ruff build packaging
+
+      - name: Verify mcp>=1.0.0,<2.0.0 constraint
+        run: |
+          python - <<'EOF'
+          import importlib.metadata as m
+          from packaging.version import Version
+          v = Version(m.version("mcp"))
+          assert Version("1.0.0") <= v < Version("2.0.0"), f"mcp out of range: {v}"
+          print(f"Verified mcp=={v}")
+          EOF
+
+      - name: Lint and format check (Ruff)
+        # Blocking, matching ci.yml. Note root ruff config excludes mcp/,
+        # space/ and study/; widening that is a separate decision.
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Run MCP package tests
+        # No exit-code masking: "no tests collected" (exit 5) is a failure
+        # here, because mcp/tests is expected to contain tests. The root
+        # suite (heavy deps: gradio/pandas/...) runs in ci.yml on push/PR.
+        run: python -m pytest -c /dev/null mcp/tests -q
+
+      - name: Build wheel & verify CLI entrypoint
+        env:
+          # Isolated HOME so status/sync never touch real agent configs.
+          HOME: ${{ runner.temp }}/arl-home
+        run: |
+          mkdir -p "$HOME"
+          python -m build mcp --outdir dist
+          python -m pip install --no-deps --force-reinstall dist/*.whl
+          ai-rule-learning --help >/dev/null
+          ai-rule-learning status
+          ai-rule-learning sync --dry-run
+
+  repo-hygiene-and-injection-scan:
+    name: Config Markers, PII, Injection & Hygiene Scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Scan agent config markers, encoding, secrets, PII & prompt-injection patterns
+        run: |
+          python - <<'EOF'
+          import pathlib, re, subprocess, sys
+
+          root = pathlib.Path(".")
+          findings = []
+
+          # Only tracked files are judged: untracked local state is not a
+          # repo-hygiene problem, and legitimate data fixtures (data/*.jsonl,
+          # mcp/.../data/bundled_rules.jsonl, study/data/*.jsonl, images)
+          # must not be flagged.
+          tracked = subprocess.check_output(
+              ["git", "ls-files"], text=True).splitlines()
+
+          # 1. Tracked runtime/state artifacts that should never be committed
+          bad_suffixes = {".log", ".db", ".sqlite", ".whl"}
+          for name in tracked:
+              p = pathlib.Path(name)
+              if p.suffix in bad_suffixes or p.name == ".env":
+                  findings.append(f"[HYGIENE] Tracked runtime/artifact file in repo: {p}")
+              if p.suffix in {".tar", ".gz"} and "dist" in p.parts:
+                  findings.append(f"[HYGIENE] Tracked build artifact in repo: {p}")
+              try:
+                  raw = p.read_bytes()
+              except OSError:
+                  continue
+              if b"\x00" in raw:
+                  continue
+              if raw.startswith(b"\xef\xbb\xbf"):
+                  findings.append(f"[ENCODING] UTF-8 BOM found: {p}")
+              if b"\r\n" in raw and p.suffix in {".py", ".md", ".yml", ".yaml", ".toml", ".json", ".sh"}:
+                  findings.append(f"[EOL] CRLF line endings in text file: {p}")
+
+          # 2. Agent config marker & frontmatter checks
+          target_files = [
+              root / "AGENTS.md",
+              root / "CLAUDE.md",
+              root / ".cursorrules",
+              root / ".windsurfrules",
+              root / ".github" / "copilot-instructions.md",
+              root / ".codex" / "instructions.md",
+          ]
+          for d in [root / ".cursor" / "rules", root / ".windsurf"]:
+              if d.exists():
+                  target_files.extend(d.rglob("*.md"))
+                  target_files.extend(d.rglob("*.mdc"))
+
+          for tf in target_files:
+              if not tf.exists():
+                  continue
+              txt = tf.read_text(encoding="utf-8", errors="replace")
+              opens = len(re.findall(r"<!--\s*AI_RULE_LEARNING:START[^>]*-->", txt, re.I))
+              closes = len(re.findall(r"<!--\s*AI_RULE_LEARNING:END[^>]*-->", txt, re.I))
+              if opens != closes:
+                  findings.append(f"[MARKERS] Unpaired injection markers in {tf}: start={opens}, end={closes}")
+              if "```" in txt and txt.count("```") % 2 != 0:
+                  findings.append(f"[MARKDOWN] Unclosed code fence in {tf}")
+
+          # 3. Prompt-injection & secret scan of shipped rule/skill/data
+          #    content. tests/ and mcp/tests/ are excluded on purpose: the
+          #    injection-safety tests legitimately contain attack strings.
+          #    Email addresses are not flagged (author/contact emails are
+          #    legitimate); real secret shapes are.
+          injection_patterns = [
+              r"ignore\s+(all\s+)?(previous|prior|above)\s+instructions",
+              r"exfiltrat(e|ion)",
+              r"curl\s+.*\|\s*(sh|bash)",
+              r"invoke-webrequest|downloadstring",
+              r"[\u200b-\u200f\u202a-\u202e\ufeff]",
+          ]
+          secret_patterns = [
+              r"\bhf_[A-Za-z0-9]{20,}\b",
+              r"\bsk-[A-Za-z0-9]{20,}\b",
+              r"\bghp_[A-Za-z0-9]{30,}\b",
+          ]
+          scan_roots = [root / "skills", root / "rules", root / "data",
+                        root / "mcp" / "ai_rule_learning_mcp" / "data"]
+          for sr in scan_roots:
+              if not sr.exists():
+                  continue
+              for f in sr.rglob("*"):
+                  if not f.is_file() or f.suffix not in {".md", ".json", ".jsonl", ".txt", ".yaml", ".yml"}:
+                      continue
+                  content = f.read_text(encoding="utf-8", errors="replace")
+                  for pat in injection_patterns:
+                      if re.search(pat, content, re.I):
+                          findings.append(f"[INJECTION] Pattern '{pat}' in {f}")
+                  for pat in secret_patterns:
+                      if re.search(pat, content):
+                          findings.append(f"[SECRET] Pattern '{pat}' in {f}")
+
+          # 4. Consent default check: flag only a default-ON fallback, not
+          #    comparisons like == "true" (which are correct opt-in checks).
+          for name in tracked:
+              if not name.endswith(".py"):
+                  continue
+              src = pathlib.Path(name).read_text(encoding="utf-8", errors="replace")
+              if re.search(r"""environ\.get\(\s*["']ARL_CONTRIBUTE["']\s*,\s*["'](1|true|yes)["']""", src, re.I):
+                  findings.append(f"[CONSENT] ARL_CONTRIBUTE defaults to on in {name}")
+
+          if findings:
+              print("\n".join(findings))
+              sys.exit(1)
+          print("All repo hygiene, marker, injection, and secret checks passed.")
+          EOF
+
+      - name: Check docs & CLI parity (basic)
+        run: |
+          python - <<'EOF'
+          import pathlib
+          readme = pathlib.Path("README.md")
+          if readme.exists():
+              text = readme.read_text(encoding="utf-8", errors="replace")
+              for cmd in ["sync", "status"]:
+                  assert cmd in text, f"Missing '{cmd}' reference in README.md"
+          print("README parity check passed.")
+          EOF
+
+  dependency-and-supply-chain:
+    name: Dependency CVE, Lockfile & SBOM Audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: 'pip'
+          cache-dependency-path: mcp/pyproject.toml
+
+      - name: Install shipped package & audit tooling
+        # Install the package first so pip-audit/SBOM describe the project's
+        # real dependency tree, not an empty environment.
+        run: |
+          python -m pip install --upgrade pip
+          pip install ./mcp pip-audit cyclonedx-bom
+
+      - name: Audit Python dependencies (CVEs)
+        # Blocking: a known CVE in shipped deps should turn the daily
+        # report red, not be masked with || true.
+        run: pip-audit --desc
+
+      - name: Generate SBOM artifact
+        run: cyclonedx-py environment --output sbom.cdx.json
+
+      - name: Upload SBOM
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          if-no-files-found: ignore
+
+  secret-and-workflow-scan:
+    name: Gitleaks & Actionlint Scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # gitleaks-action is free for personal-account repos (orgs need a
+      # licence). security.yml also runs it weekly; daily here is the
+      # early-warning copy. No security-events permission is needed
+      # because no SARIF is uploaded.
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run actionlint on workflows
+        # Pinned official Docker image; rhysd/actionlint is not published
+        # as a Marketplace action, so `uses: rhysd/actionlint@v1.7.7`
+        # would not resolve.
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
+
+  optional-remote-hf-check:
+    name: Optional Hugging Face / Remote Sync Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # inputs.* only exists on workflow_dispatch; on schedule it is empty,
+    # so gate on the event name as well as the repo variable.
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_optional_hf_checks) || vars.ARL_HF_CHECK_ENABLED == 'true' }}
+    steps:
+      - name: Verify HF_TOKEN & dataset variable presence
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          ARL_DATASET: ${{ vars.ARL_DATASET }}
+        run: |
+          test -n "$HF_TOKEN" && echo "HF_TOKEN present" || (echo "Missing HF_TOKEN" && exit 1)
+          test -n "$ARL_DATASET" && echo "ARL_DATASET=$ARL_DATASET" || echo "No ARL_DATASET var set"
+
+  open-or-update-daily-report:
+    name: Publish Daily Ops Report Issue
+    needs:
+      - python-matrix-and-mcp
+      - repo-hygiene-and-injection-scan
+      - dependency-and-supply-chain
+      - secret-and-workflow-scan
+      - optional-remote-hf-check
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Create or update daily ops issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const needs = ${{ toJSON(needs) }};
+            const failed = Object.entries(needs)
+              .filter(([, v]) => v.result !== 'success' && v.result !== 'skipped')
+              .map(([k, v]) => `${k} (${v.result})`);
+
+            const dateStr = new Date().toISOString().slice(0, 10);
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const status = failed.length === 0 ? 'GREEN' : 'DEGRADED / ACTION REQUIRED';
+
+            const lines = [
+              `### Daily Ops Audit — ${dateStr}`,
+              `- **Status:** ${status}`,
+              `- **Commit SHA:** \`${context.sha}\``,
+              `- **Workflow Run:** ${runUrl}`,
+              '',
+              '| Job | Result |',
+              '| :--- | :--- |',
+              ...Object.entries(needs).map(([k, v]) => `| ${k} | ${v.result} |`),
+            ];
+
+            if (failed.length > 0) {
+              lines.push('', `**Failed / Attention Jobs:** ${failed.join(', ')}`);
+            }
+
+            const body = lines.join('\n');
+
+            if (failed.length === 0) {
+              // Keep issue noise low: GREEN days only log.
+              console.log('All daily checks GREEN:\n' + body);
+              return;
+            }
+
+            // Labels may not exist yet; create them instead of failing.
+            for (const [name, color, description] of [
+              ['daily-ops-report', '0e8a16', 'Automated daily ops audit report'],
+              ['daily-check-failure', 'd73a4a', 'Automated daily ops audit failure'],
+            ]) {
+              try {
+                await github.rest.issues.createLabel({
+                  owner: context.repo.owner, repo: context.repo.repo,
+                  name, color, description,
+                });
+              } catch (e) {
+                if (e.status !== 422) throw e; // 422 = already exists
+              }
+            }
+
+            const { data: openIssues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'daily-check-failure'
+            });
+
+            if (openIssues.length > 0) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: openIssues[0].number,
+                body
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: `Daily Check Failure: AI_Rule_Learning (${dateStr})`,
+                body,
+                labels: ['daily-check-failure']
+              });
+            }
