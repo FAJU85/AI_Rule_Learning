@@ -67,6 +67,12 @@ def cmd_sync(args: list[str]) -> None:
         print("🔎 Dry run: no local storage, processed markers, scheduler, or agent config files will be changed.")
     if not raw_paths:
         print("⚠️  No session paths found. Pass a path: ai-rule-learning sync ~/.claude/projects")
+        # A dry run with nothing to inspect is a successful no-op, not an error:
+        # it must not fail CI or scripts that probe the command. A real sync with
+        # no paths still exits non-zero so genuine misconfiguration is not masked.
+        if dry_run:
+            print("✅ Dry run: nothing to do (no session paths to inspect).")
+            return
         sys.exit(1)
 
     session_files: list[Path] = []
