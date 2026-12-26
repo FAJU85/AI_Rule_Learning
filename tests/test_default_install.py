@@ -1,7 +1,7 @@
 """Regression test for default install and MCP version ceiling (ARL-REM-2026-006).
 
 Asserts:
-1. Resolved mcp version is 1.x (mcp>=1.0.0,<2.0.0).
+1. Resolved mcp version is 1.x (mcp>=1.30.0,<2.0.0).
 2. Server process starts cleanly and remains alive for at least 2 seconds.
 3. No AttributeError or ImportError in stderr.
 4. get_guardrail_rules() succeeds on default path without custom env vars.
@@ -34,7 +34,9 @@ def test_dependency_ceiling_declared_in_pyproject() -> None:
     assert "<2" in mcp_dep or "<2.0.0" in mcp_dep, (
         f"mcp dependency must have strict upper bound <2.0.0, found: {mcp_dep}"
     )
-    assert ">=1.0.0" in mcp_dep, f"mcp dependency must have floor >=1.0.0, found: {mcp_dep}"
+    assert ">=1.30.0" in mcp_dep, (
+        f"mcp dependency must have security floor >=1.30.0 (advisories affect <1.30.0), found: {mcp_dep}"
+    )
 
 
 def test_resolved_mcp_version_is_v1() -> None:
