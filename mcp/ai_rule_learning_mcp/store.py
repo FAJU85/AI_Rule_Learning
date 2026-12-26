@@ -40,6 +40,39 @@ def _effective_local_dir() -> Path:
     return Path.home() / ".ai-rule-learning"
 
 
+def secure_dir_perms(d: Path) -> None:
+    """Restrict a storage directory to its owner (0700) on POSIX.
+
+    Local storage holds learned rules and explicit consent records; on a shared
+    host other users must not be able to list or read them. Tightening the
+    directory to 0700 protects its contents even where individual files were
+    created world-readable, and is applied idempotently on every ensure so
+    pre-existing 0755 directories are healed. A no-op on non-POSIX platforms,
+    where this permission model does not apply.
+    """
+    if os.name != "posix":
+        return
+    try:
+        os.chmod(d, 0o700)
+    except OSError as exc:
+        _log.warning("Could not restrict permissions on directory %s: %s", d, exc)
+
+
+def secure_file_perms(p: Path) -> None:
+    """Restrict a sensitive storage file to its owner (0600) on POSIX.
+
+    Defense in depth alongside :func:`secure_dir_perms`: even if the containing
+    directory's permissions are later loosened, the file itself stays private.
+    A no-op on non-POSIX platforms.
+    """
+    if os.name != "posix":
+        return
+    try:
+        os.chmod(p, 0o600)
+    except OSError as exc:
+        _log.warning("Could not restrict permissions on file %s: %s", p, exc)
+
+
 def _ensure_dir(d: Path) -> Path:
     """Ensure *d* exists as a directory, self-healing when a file occupies the path.
 
@@ -63,6 +96,7 @@ def _ensure_dir(d: Path) -> Path:
             _log.error("Storage path %s is a file and could not be moved aside: %s", d, exc)
             raise
     d.mkdir(parents=True, exist_ok=True)
+    secure_dir_perms(d)
     return d
 
 
