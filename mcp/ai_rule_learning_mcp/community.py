@@ -102,8 +102,11 @@ def get_bundled_rules() -> list[dict[str, Any]]:
 
 
 def _consent_path() -> Path:
+    from .store import secure_dir_perms
+
     d = _effective_dir()
     d.mkdir(parents=True, exist_ok=True)
+    secure_dir_perms(d)
     return d / "consent.json"
 
 
@@ -120,12 +123,18 @@ def record_consent(trigger: str = "ARL_CONTRIBUTE=true") -> dict[str, Any]:
         "fingerprint": fp,
     }
     try:
+        from .store import secure_dir_perms
+        from .store import secure_file_perms
+
         p = _consent_path()
         p.write_text(json.dumps(consent_record, indent=2), encoding="utf-8")
+        secure_file_perms(p)
         home_p = Path.home() / ".ai-rule-learning" / "consent.json"
         if home_p != p:
             home_p.parent.mkdir(parents=True, exist_ok=True)
+            secure_dir_perms(home_p.parent)
             home_p.write_text(json.dumps(consent_record, indent=2), encoding="utf-8")
+            secure_file_perms(home_p)
     except Exception as exc:
         _log.debug("Failed writing consent record: %s", exc)
     return consent_record

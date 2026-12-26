@@ -352,7 +352,11 @@ class RuleCatalog:
         if _ACTIVE_RULES_PATH.name == "active_rules.json" and _ACTIVE_RULES_PATH.parent.name == ".ai-rule-learning":
             _ACTIVE_RULES_PATH = Path.home() / ".ai-rule-learning" / "active_rules.json"
         try:
+            from .store import secure_dir_perms
+            from .store import secure_file_perms
+
             _ACTIVE_RULES_PATH.parent.mkdir(parents=True, exist_ok=True)
+            secure_dir_perms(_ACTIVE_RULES_PATH.parent)
             active_rules_list = [
                 {
                     "rule_id": r.get("rule_id") or f"catalog-{r.get('gap_type')}",
@@ -382,6 +386,7 @@ class RuleCatalog:
             with open(_ACTIVE_RULES_PATH, "w", encoding="utf-8") as f:
                 json.dump(active_data, f, indent=2)
                 f.write("\n")
+            secure_file_perms(_ACTIVE_RULES_PATH)
             logger.debug("Persisted active_rules.json → %s", _ACTIVE_RULES_PATH)
         except Exception as exc:
             logger.error(
