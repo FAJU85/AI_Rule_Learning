@@ -36,7 +36,10 @@ def test_ensure_dir_heals_preexisting_loose_perms(tmp_path):
     from ai_rule_learning_mcp import store
 
     d = tmp_path / "store"
-    d.mkdir(mode=0o755)
+    d.mkdir()
+    # chmod explicitly: mkdir(mode=...) is masked by the process umask, so under
+    # a restrictive umask (e.g. 0o077) the start state would not be 0o755.
+    os.chmod(d, 0o755)
     assert _mode(d) == 0o755
 
     store._ensure_dir(d)
