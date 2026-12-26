@@ -77,10 +77,10 @@ def test_enforce_fstrings_detects_format():
 
 def test_enforce_pending_channel():
     code = "def f(p):\n    return p\n"
-    res = en.enforce(_rule("Annotate every parameter and the return type."), code)
+    res = en.enforce(_rule("Respond with exactly one python code block."), code)
     assert res.status == "pending"
     assert res.channel == en.STRUCTURAL
-    assert res.check_id == "type_hints"
+    assert res.check_id == "single_block"
 
 
 def test_enforce_soft_channel():
@@ -148,4 +148,23 @@ def test_enforce_short_funcs():
 def test_enforce_pathlib():
     assert en.enforce(_PATHLIB, "from pathlib import Path\n\ndef f(p):\n    return Path(p).name\n").status == "pass"
     res = en.enforce(_PATHLIB, "import os\n\ndef f(p):\n    return os.path.join(p, 'x')\n")
+    assert res.status == "fail" and res.violations
+
+
+_TYPE_HINTS = _rule("Annotate every function parameter and the return type.")
+_SNAKE = _rule("Use snake_case for all function and variable names.")
+
+
+def test_enforce_type_hints():
+    assert en.enforce(_TYPE_HINTS, "def f(x: int) -> int:\n    return x\n").status == "pass"
+    assert en.enforce(_TYPE_HINTS, "class C:\n    def m(self, x: int) -> None:\n        return None\n").status == "pass"
+    res = en.enforce(_TYPE_HINTS, "def f(x):\n    return x\n")
+    assert res.status == "fail" and res.violations
+
+
+def test_enforce_snake_case_flags_mixed_not_constants():
+    assert en.enforce(_SNAKE, "def my_func(good_name):\n    local_var = 1\n    return local_var\n").status == "pass"
+    assert en.enforce(_SNAKE, "MAX_SIZE = 10\n\n\ndef g():\n    return MAX_SIZE\n").status == "pass"
+    assert en.enforce(_SNAKE, "def myFunc(x):\n    return x\n").status == "fail"
+    res = en.enforce(_SNAKE, "def f(x):\n    myVar = x\n    return myVar\n")
     assert res.status == "fail" and res.violations

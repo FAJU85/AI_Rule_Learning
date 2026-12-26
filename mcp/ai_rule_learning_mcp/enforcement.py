@@ -229,6 +229,66 @@ def _detect_pathlib(code: str) -> list[str]:
     return out
 
 
+def _detect_type_hints(code: str) -> list[str]:
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    out: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            a = node.args
+            params = [*a.posonlyargs, *a.args, *a.kwonlyargs]
+            if a.vararg:
+                params.append(a.vararg)
+            if a.kwarg:
+                params.append(a.kwarg)
+            for arg in params:
+                if arg.arg in ("self", "cls"):
+                    continue
+                if arg.annotation is None:
+                    out.append(f"parameter '{arg.arg}' of '{node.name}' is not annotated (line {node.lineno})")
+            if node.returns is None:
+                out.append(f"return type of '{node.name}' is not annotated (line {node.lineno})")
+    return out
+
+
+def _is_snake_ok(name: str) -> bool:
+    # snake_case or ALL_CAPS constant or dunder is fine; mixed case (camelCase,
+    # PascalCase) is not — i.e. a name is bad only if it has BOTH a lowercase and
+    # an uppercase letter.
+    return not (any(c.islower() for c in name) and any(c.isupper() for c in name))
+
+
+def _detect_snake_case(code: str) -> list[str]:
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def flag(name: str, lineno: int, kind: str) -> None:
+        if name and name not in seen and not _is_snake_ok(name):
+            seen.add(name)
+            out.append(f"{kind} '{name}' is not snake_case (line {lineno})")
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            flag(node.name, node.lineno, "function")
+            a = node.args
+            args = [*a.posonlyargs, *a.args, *a.kwonlyargs]
+            if a.vararg:
+                args.append(a.vararg)
+            if a.kwarg:
+                args.append(a.kwarg)
+            for arg in args:
+                flag(arg.arg, node.lineno, "parameter")
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            flag(node.id, node.lineno, "variable")
+    return out
+
+
 @dataclass
 class Check:
     check_id: str
@@ -277,14 +337,20 @@ REGISTRY: tuple[Check, ...] = (
         detect=_detect_else,
     ),
     Check(
-        check_id="type_hints", channel=STRUCTURAL, mode=GATE, keywords=("type hint", "annotat"), note="detector pending"
+        check_id="type_hints",
+        channel=STRUCTURAL,
+        mode=GATE,
+        keywords=("type hint", "annotat"),
+        implemented=True,
+        detect=_detect_type_hints,
     ),
     Check(
         check_id="snake_case",
         channel=STRUCTURAL,
         mode=GATE,
         keywords=("snake_case", "snake case"),
-        note="detector pending",
+        implemented=True,
+        detect=_detect_snake_case,
     ),
     Check(
         check_id="short_funcs",
