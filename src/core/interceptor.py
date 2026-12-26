@@ -206,7 +206,7 @@ class ConversationInterceptor:
 
         # Alignment sensor — compute direction/heading before appending the turn
         try:
-            active_rule_keywords = [
+            active_rule_keywords: list[list[str]] = [
                 (r.trigger.keywords if r.trigger and r.trigger.keywords else []) for r in matched_rules
             ]
             turn.sensor_reading = self._alignment_sensor.measure(turn, conversation, active_rule_keywords)
