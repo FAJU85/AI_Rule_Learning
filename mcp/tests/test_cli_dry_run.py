@@ -57,6 +57,40 @@ def test_clear_dry_run_does_not_call_injector(monkeypatch, capsys):
     assert not called
 
 
+def test_sync_dry_run_no_paths_is_noop_success(monkeypatch, capsys):
+    """`sync --dry-run` with no session paths is a no-op that exits 0, not an error.
+
+    Regression: the daily-ops CLI check ran `ai-rule-learning sync --dry-run` in a
+    fresh HOME with no sessions and the command exited 1, failing CI on every
+    Python version. A dry run with nothing to inspect must succeed.
+    """
+    from ai_rule_learning_mcp import cli
+
+    monkeypatch.setattr("ai_rule_learning_mcp.cli._default_session_paths", lambda: [])
+
+    # Must not raise SystemExit.
+    cli.cmd_sync(["--dry-run"])
+
+    out = capsys.readouterr().out
+    assert "Dry run" in out
+    assert "no session paths" in out.lower()
+
+
+def test_sync_no_paths_without_dry_run_still_errors(monkeypatch):
+    """A real (non-dry-run) sync with no session paths must still exit non-zero.
+
+    Guards that the dry-run no-op does not mask genuine misconfiguration.
+    """
+    from ai_rule_learning_mcp import cli
+
+    monkeypatch.setattr("ai_rule_learning_mcp.cli._default_session_paths", lambda: [])
+
+    with pytest.raises(SystemExit) as exc:
+        cli.cmd_sync([])
+
+    assert exc.value.code == 1
+
+
 def test_scheduler_install_dry_run_does_not_call_scheduler(monkeypatch, capsys):
     from ai_rule_learning_mcp import cli
 
