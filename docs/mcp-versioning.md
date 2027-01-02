@@ -2,17 +2,18 @@
 
 **Package**: `ai-rule-learning-mcp`  
 **Reference Document**: ARL-REM-2026-006  
-**Current Supported MCP Version**: `mcp>=1.0.0,<2.0.0`
+**Current Supported MCP Version**: `mcp>=1.30.0,<2.0.0`
 
 ---
 
 ## 1. Supported MCP Versions Matrix
 
-| Package Version | MCP Dependency Range               | Supported Python | Status                                        |
-| :-------------- | :--------------------------------- | :--------------- | :-------------------------------------------- |
-| **0.2.1**       | `mcp>=1.0.0,<2.0.0`                | `>=3.10`         | **Current Stable**                            |
-| **0.2.0**       | `mcp>=1.0.0` _(unbounded ceiling)_ | `>=3.10`         | Deprecated (P0 issue if resolving to mcp 2.x) |
-| **0.1.1**       | `mcp>=1.0.0`                       | `>=3.10`         | Legacy release                                |
+| Package Version          | MCP Dependency Range               | Supported Python | Status                                               |
+| :----------------------- | :--------------------------------- | :--------------- | :--------------------------------------------------- |
+| **Current (unreleased)** | `mcp>=1.30.0,<2.0.0`               | `>=3.11`         | **Current** — floor raised for CVE advisories (#311) |
+| **0.2.1**                | `mcp>=1.0.0,<2.0.0`                | `>=3.10`         | 1.x baseline ceiling (pre-CVE floor raise)           |
+| **0.2.0**                | `mcp>=1.0.0` _(unbounded ceiling)_ | `>=3.10`         | Deprecated (P0 issue if resolving to mcp 2.x)        |
+| **0.1.1**                | `mcp>=1.0.0`                       | `>=3.10`         | Legacy release                                       |
 
 ---
 
@@ -50,6 +51,23 @@ AttributeError: 'Server' object has no attribute 'list_tools'
    All fresh installs with `pip install ai-rule-learning-mcp` or virtual environments resolve to tested 1.x releases (e.g., `1.30.0`).
 3. **Automated Regression Guard**:
    `tests/test_default_install.py` validates that unconstrained resolution resolves to `1.x` and that server startup succeeds without runtime exceptions.
+
+### 3.1 Lower-bound raise to `1.30.0` (#311)
+
+After v0.2.1, the lower bound was raised from `1.0.0` to `1.30.0` to clear
+security advisories (CVE) in older `mcp` 1.x releases. The effective install
+constraint is now:
+
+```toml
+dependencies = [
+    "mcp>=1.30.0,<2.0.0",
+]
+```
+
+This is declared in both `mcp/pyproject.toml` and `requirements.txt` (the
+source of truth). Note: the `daily-ops.yml` CI assertion still validates the
+broader `1.0.0 <= v < 2.0.0` window and has not yet been tightened to the
+`1.30.0` floor — tracked separately as a workflow change.
 
 ---
 

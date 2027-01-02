@@ -99,7 +99,7 @@ Implemented `R2Bucket.list({ prefix: 'raw/', cursor })` loop in `cloudflare/src/
 ## 6. Dependency Pinning & Security Controls (AC7)
 
 - **Policy:** All critical external dependencies in `mcp/pyproject.toml` carry strict upper bounds:
-  - `mcp>=1.0.0,<2.0.0`
+  - `mcp>=1.30.0,<2.0.0`
   - `pydantic>=2.0.0,<3.0.0`
   - `anyio>=4.0.0,<5.0.0`
   - `huggingface-hub>=0.20.0,<1.0.0`
