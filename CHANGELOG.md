@@ -8,6 +8,16 @@ managed by [standard-version](https://github.com/conventional-changelog/standard
 
 ## [Unreleased]
 
+### Documentation
+
+- **Aligned MCP dependency-range references to the `mcp>=1.30.0,<2.0.0` floor**
+  (raised in #311 to clear CVE advisories). Updated `README.md`, the MCP
+  Versioning Guide (`docs/mcp-versioning.md`, including the support matrix and a
+  new §3.1 documenting the lower-bound raise), and the dependency-pinning policy
+  in `docs/operations.md`. `mcp/pyproject.toml` and `requirements.txt` remain the
+  source of truth. The `daily-ops.yml` CI assertion still validates the broader
+  `1.0.0 <= v < 2.0.0` window and is tracked separately for tightening.
+
 ## [0.2.4] - 2026-10-19
 
 ### Fixed
